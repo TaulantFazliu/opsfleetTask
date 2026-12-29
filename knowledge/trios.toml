@@ -1,0 +1,50 @@
+version = 2
+
+[[trio]]
+id = "anonymous"
+tags = "customers customer top spend ranking anonymous"
+question = "Who are the top customers?"
+sql = "ROW_NUMBER() OVER (ORDER BY SUM(sale_price) DESC)"
+guidance = "Report anonymous ranks and rounded spend only. Never identify a customer."
+
+[[trio]]
+id = "basket"
+tags = "basket aov orders average value"
+question = "How large is a typical order on average?"
+sql = "SUM(sale_price)/COUNT(DISTINCT order_id)"
+guidance = "Use only the authorized line items in each order."
+
+[[trio]]
+id = "quarterly"
+tags = "report quarter actions q1 q2 q3 q4"
+question = "Create a quarterly report with next-quarter actions"
+sql = "SUM(sale_price) GROUP BY month"
+guidance = "Use the requested quarter for facts. The following quarter is the action horizon."
+
+[[trio]]
+id = "mix"
+tags = "category categories units mix"
+question = "What is the sales mix across categories?"
+sql = "SUM(sale_price) GROUP BY category"
+guidance = "Buyers may overlap across groups. Do not add buyer counts."
+
+[[trio]]
+id = "regional"
+tags = "underspending spend state compare why"
+question = "Compare spend per buyer by state"
+sql = "SUM(sale_price)/COUNT(DISTINCT user_id) GROUP BY state"
+guidance = "Separate order frequency from basket value. No causal inference."
+
+[[trio]]
+id = "trend"
+tags = "month monthly trend revenue quarter q1 q2 q3 q4"
+question = "How did sales trend?"
+sql = "SUM(sale_price) GROUP BY month"
+guidance = "Compare adjacent periods and flag partial months."
+
+[[trio]]
+id = "sku"
+tags = "product products compare performance"
+question = "Which products lead?"
+sql = "SUM(sale_price) GROUP BY product_id"
+guidance = "Compare units and realized price."
