@@ -6,8 +6,7 @@ A Python CLI for executive questions about theLook eCommerce. Gemini maps a ques
 
 ![Production service map](architecture.svg)
 
-[Verification and live examples](EVALUATION.md) | [Interview walkthrough](INTERVIEW.md) | [Operating cost assumptions](DESIGN.md#9-operating-cost-estimate)
-
+[Verification and live examples](EVALUATION.md) | [Operating cost assumptions](DESIGN.md#9-operating-cost-estimate)
 ## Run locally
 
 Use Python 3.12 with an isolated environment. From the project directory in PowerShell run
