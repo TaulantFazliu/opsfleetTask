@@ -1,0 +1,13 @@
+.venv/
+.env*
+!.env.example
+*.json
+*.jsonl
+*.db*
+*.sqlite*
+*.pem
+__pycache__/
+.pytest_cache/
+.retail/
+.ruff_cache/
+opsfleet-retail.zip
