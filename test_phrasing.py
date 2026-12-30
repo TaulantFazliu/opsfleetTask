@@ -6,8 +6,9 @@ import pytest
 
 from analysis_plan import Plan, compile_query
 from bq_client import DemoRunner
-from chat import BLANK, DENIED, Chat
+from chat import BLANK, DENIED, EMPTY_GROUPS, Chat
 from planner import demo_plan, excluded_states, requested_products, requested_states
+from verify_live import matches_empty_q1
 
 
 @pytest.fixture
@@ -78,6 +79,35 @@ def test_excluded_state(chat):
     both = chat.ask("compare California and Texas")
     assert "Texas | 3,636.00" in both and "Excluded" not in both
     assert "Texas | " not in chat.ask("exclude Texas")
+
+
+@pytest.mark.parametrize("followup", ["total revenue", "total with same filters"])
+def test_total_preserves_filters_without_replanning(chat, followup):
+    chat.planner = Mock(return_value=Plan(
+        group="state", exclude_states=["Texas"], products=[101],
+        start="2025-01-01", end="2025-04-01",
+    ))
+    assert "California |" in chat.ask("revenue by state excluding Texas")
+    previous = chat.previous
+    assert chat.ask("") == BLANK
+    assert "Excluded states: Texas" in chat.ask(followup)
+    assert chat.previous == previous.model_copy(update={"group": "total"})
+    chat.planner.assert_called_once()
+    chat.ask("reset")
+    chat.planner.return_value = Plan()
+    assert "6,408.00" in chat.ask("total revenue")
+
+
+def test_empty_q1_requires_matching_plan_and_suppression():
+    plan = Plan(
+        group="state", metric="per_buyer", states=["Texas", "California"],
+        start="2025-01-01", end="2025-04-01",
+    )
+    assert matches_empty_q1(EMPTY_GROUPS, plan)
+    assert not matches_empty_q1(DENIED, plan)
+    assert not matches_empty_q1(EMPTY_GROUPS, None)
+    for change in ({"states": ["Texas"]}, {"products": [101]}, {"end": "2026-01-01"}):
+        assert not matches_empty_q1(EMPTY_GROUPS, plan.model_copy(update=change))
 
 
 def test_exclusion_wording():

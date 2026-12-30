@@ -52,6 +52,7 @@ POLITE = re.compile(
 )
 DENIED = "I can only help with scoped retail analysis and saved reports. Type help for examples."
 BLANK = "Type a question, or help for examples."
+EMPTY_GROUPS = "No publishable groups. Try 'total with same filters' or specify a different period."
 EMPTY = "No publishable results. Check the period, product IDs or group size. Which product or wider date range should I check?"
 
 
@@ -223,7 +224,16 @@ class Chat:
         ):
             log("clarify", reason="missing_context")
             return "Please specify a fresh metric, product or quarter before saving a report."
-        if q == "total with same filters":
+        if self.previous and q in ("total revenue", "total with same filters"):
+            # A bare total changes the grouping without reopening the filter choice.
+            plan = self.previous.model_copy(
+                update={
+                    "group": "total",
+                    "metric": "revenue" if q == "total revenue" else self.previous.metric,
+                    "report": False,
+                }
+            )
+        elif q == "total with same filters":
             if not self.empty_plan:
                 return "First run a grouped analysis with no publishable results."
             plan = self.empty_plan.model_copy(
@@ -363,7 +373,7 @@ class Chat:
                 ):
                     return "No publishable results for this period. Demo dates are Jan-Jun 2025. Which period should I use?"
                 if self.empty_plan and (not plan.products or plan.group != "product"):
-                    return "No publishable groups. Try 'total with same filters' or specify a different period."
+                    return EMPTY_GROUPS
                 return EMPTY
             log("empty", correction="normalize_state")
             plan = Plan.model_validate({**plan.model_dump(), "states": canonical})

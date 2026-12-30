@@ -10,7 +10,7 @@ from google.cloud import bigquery
 
 from access import live_scope
 from bq_client import BigQueryRunner
-from chat import DENIED, EMPTY, Chat
+from chat import DENIED, EMPTY, EMPTY_GROUPS, Chat
 from planner import GeminiPlanner
 
 
@@ -29,6 +29,21 @@ def displayed_values(reply, idx):
             raise ValueError("Duplicate segment")
         actual[key] = float(fields[idx].replace(",", ""))
     return actual
+
+
+def matches_empty_q1(reply, plan):
+    """Only accept suppression for the exact comparison in reference.sql."""
+    return (
+        reply == EMPTY_GROUPS
+        and plan is not None
+        and plan.group == "state"
+        and plan.metric == "per_buyer"
+        and plan.start == "2025-01-01"
+        and plan.end == "2025-04-01"
+        and set(plan.states) == {"California", "Texas"}
+        and not plan.exclude_states
+        and not plan.products
+    )
 
 
 def verify(path):
@@ -60,11 +75,12 @@ def verify(path):
             and "Incomplete comparison" not in reply
         ):
             failures.append("state coverage")
-        ok = (
-            bool(expected)
-            and actual.keys() == expected.keys()
-            and all(abs(actual[k] - v) < 0.006 for k, v in expected.items())
-        )
+        if not expected:
+            ok = kind == "state" and matches_empty_q1(reply, chat.empty_plan)
+        else:
+            ok = actual.keys() == expected.keys() and all(
+                abs(actual[k] - v) < 0.006 for k, v in expected.items()
+            )
         print(kind, "PASS" if ok else "FAIL", reply.splitlines()[0], actual)
         if not ok:
             failures.append(kind)
