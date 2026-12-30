@@ -68,7 +68,8 @@ based on Q1 uses Q1 as its measurement period. Preserve the requested breakdown.
 Clarify unsupported metrics (including churn), product names without IDs or ambiguous requests.
 Use the last successful plan to resolve follow-ups, reset irrelevant filters for new questions.
 Dates UTC ISO YYYY-MM-DD, inclusive start exclusive end, 2000-01-01 to 2100-01-01 for all time.
-Use full state names, product IDs as integers. Compare by grouping on the compared field.
+Use full state names, product IDs as integers. Put states the user wants left out in
+exclude_states, never in states. Compare by grouping on the compared field.
 Customer is anonymous top spend ranking only. AOV is average order value. All sales are complete.
 Set report only on explicit request in this turn. Never invent filters. Return a complete plan."""
 
@@ -150,16 +151,51 @@ STATE_PATTERN = re.compile(
 )
 
 
+EXCLUDED = re.compile(
+    r"\b(?:excluding|exclude|except(?: for)?|without|other than|not including|but not|"
+    r"(?:all|states?|everywhere) but)\s+"
+    + STATE_PATTERN.pattern
+    + r"(?:(?:\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+)"
+    + STATE_PATTERN.pattern
+    + ")*"
+)
+
+
+def is_year(match):
+    """'top products 2025' names a year. 'product 2025' and 'SKU 2025' name an ID."""
+    if not re.fullmatch(r"(?:products?|skus?)\s+20\d\d", match[0]):
+        return False
+    plural = match[0].startswith(("products", "skus"))
+    return plural or bool(
+        re.search(r"\b(?:by|top|best|leading)\s+$", match.string[: match.start()])
+    )
+
+
+def without_products(question):
+    return PRODUCT_IDS.sub(lambda m: m[0] if is_year(m) else "", question)
+
+
 def requested_products(question):
     return [
         int(number)
         for match in PRODUCT_IDS.finditer(question)
+        if not is_year(match)
         for number in re.findall(r"\d+", match[1])
     ]
 
 
 def requested_states(question):
-    return [STATE_NAMES[s] for s in STATE_PATTERN.findall(question)]
+    return [
+        STATE_NAMES[s] for s in STATE_PATTERN.findall(EXCLUDED.sub("", question))
+    ]
+
+
+def excluded_states(question):
+    return [
+        STATE_NAMES[s]
+        for match in EXCLUDED.finditer(question)
+        for s in STATE_PATTERN.findall(match[0])
+    ]
 
 
 def demo_plan(question, previous, log):
@@ -222,12 +258,15 @@ def demo_plan(question, previous, log):
             data["limit"] = 10
             break
     states = requested_states(q)
+    excluded = excluded_states(q)
     ids = requested_products(q)
     if data.get("group") == "customer":
         if (
             data.get("states")
+            or data.get("exclude_states")
             or data.get("products")
             or states
+            or excluded
             or ids
             or "product" in q
         ):
@@ -235,19 +274,23 @@ def demo_plan(question, previous, log):
         data.update(metric="revenue")
     if states:
         data["states"] = states
+        data["exclude_states"] = []
         if (
             not ranking
             and not re.search(r"month|by (?:product|category)", q)
             and (len(states) > 1 or "total" not in q)
         ):
             data["group"] = "state"
+    if excluded:
+        data["exclude_states"] = excluded
+        data["states"] = [s for s in data.get("states", []) if s not in excluded]
     if ids:
         data["products"] = ids
         if not re.search(r"month|by (?:state|category)", q) and (
             len(ids) > 1 or "total" not in q
         ):
             data["group"] = "product"
-        years = re.findall(r"\b20\d\d\b", PRODUCT_IDS.sub("", q))
+        years = re.findall(r"\b20\d\d\b", without_products(q))
     elif "all products" in q:
         data.update(products=[], group="product")
     elif "product" in q and "by product" not in q and not ranking:

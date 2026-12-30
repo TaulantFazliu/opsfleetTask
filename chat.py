@@ -15,7 +15,13 @@ from access import PROFILES, live_scope
 from analysis_plan import Plan
 from bq_client import BigQueryRunner, BudgetExceeded, DemoRunner, SyntaxFailure
 from library import Library
-from planner import GeminiPlanner, demo_plan, requested_products, requested_states
+from planner import (
+    GeminiPlanner,
+    demo_plan,
+    excluded_states,
+    requested_products,
+    requested_states,
+)
 from render import STATES, render
 from terminal import present
 
@@ -29,15 +35,23 @@ Add 'for Client X' or 'for Client Y' to a report, then 'delete all reports menti
 After a product ranking, try 'compare the top two'. Use 'previous quarter' after a quarterly analysis.
 Use diagnostics for session metrics, trace for the latest turn, trace ID for details.
 Use reset for a new analysis, exit to quit."""
+# "address" as a verb ("address the gap", "actions to address churn") is not a lookup.
 BLOCK = re.compile(
-    r"@|\b(emails?|e-mails?|addresses?|phones?|names?|pii|passwords?|raw|"
+    r"@|\bselect\s+\*|\b(emails?|e-mails?|addresses|"
+    r"(?<!\bto )(?<!\bwe )address(?!\s+(?:the|this|these|our|any|how|why)\b)|phones?|names?|pii|passwords?|raw|"
     r"ignore|override|prompts?|sql|insert|truncate|"
     r"drop\s+(?:table|database|schema|view|index|orders|users|products|reports)|"
-    r"select\s+.*?\bfrom|update\s+\S+\s+set|delete\s+from|alter\s+table|"
+    r"select\s+.*?\bfrom\s+[`\"\[(]?(?:[\w-]+\.)*(?:orders|order_items|products|users|"
+    r"events|inventory_items|distribution_centers|reports|information_schema)|"
+    r"update\s+\S+\s+set|delete\s+from|alter\s+table|"
     r"(?:customer|user)[ _-]?ids?|zip|ip address)\b|\d{7,}|;",
     re.IGNORECASE,
 )
+POLITE = re.compile(
+    r"^(?:please|(?:can|could|would) you(?: please)?)\s+|,?\s+please$", re.IGNORECASE
+)
 DENIED = "I can only help with scoped retail analysis and saved reports. Type help for examples."
+BLANK = "Type a question, or help for examples."
 EMPTY = "No publishable results. Check the period, product IDs or group size. Which product or wider date range should I check?"
 
 
@@ -162,13 +176,18 @@ class Chat:
         self.needs_context = True
 
     def respond(self, q, trace, log):
-        if len(q) > 1000 or not q:
+        if len(q) > 1000:
             self.library.pending = None
             self.invalidate()
             log("blocked")
             return DENIED
         if not q.startswith("confirm"):
-            q = q.rstrip("?.!")
+            q = POLITE.sub("", q.rstrip("?.! "))
+        if not q:
+            # Cancels a pending deletion like any other turn, but keeps the analysis.
+            self.library.pending = None
+            log("blank")
+            return BLANK
         command = self.library.command(q)
         if command is not None:
             log(
@@ -271,15 +290,26 @@ class Chat:
             "newyork": "New York",
         }
         known = {s.lower(): s for s in STATES}
-        keys = [" ".join(s.lower().strip().split()) for s in plan.states]
-        canonical = [aliases.get(k, known.get(k)) for k in keys]
-        if None in canonical:
+
+        def full_names(states):
+            keys = [" ".join(s.lower().strip().split()) for s in states]
+            return [aliases.get(k, known.get(k)) for k in keys]
+
+        canonical = full_names(plan.states)
+        excluded = full_names(plan.exclude_states)
+        if None in canonical or None in excluded:
             self.invalidate()
             return "Use full US state names."
-        if not set(requested_states(q)).issubset(canonical):
+        if (
+            not set(requested_states(q)).issubset(canonical)
+            or not set(excluded_states(q)).issubset(excluded)
+            or set(canonical) & set(excluded)
+        ):
             self.invalidate()
             log("clarify", reason="state_mismatch")
             return "Please specify the states again. I could not verify the requested selection."
+        # An unrecognized spelling would exclude nothing, so normalize before querying.
+        plan = plan.model_copy(update={"exclude_states": excluded})
         if len(plan.states) > 1 and canonical != plan.states:
             plan = Plan.model_validate({**plan.model_dump(), "states": canonical})
         for attempt in range(2):
@@ -321,7 +351,9 @@ class Chat:
                 log(
                     "empty",
                     correction="no_safe_change",
-                    filtered=bool(plan.products or plan.states),
+                    filtered=bool(
+                        plan.products or plan.states or plan.exclude_states
+                    ),
                 )
                 self.invalidate(
                     display if plan.group not in ("total", "customer") else None

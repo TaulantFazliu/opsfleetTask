@@ -139,6 +139,12 @@ def render(plan, rows, categories, client):
         lines.append(
             "State filter: " + ", ".join(s for s in plan.states if s in STATES)
         )
+    if plan.exclude_states:
+        lines.append(
+            ("" if plan.group == "state" else "US customers only. ")
+            + "Excluded states: "
+            + ", ".join(s for s in plan.exclude_states if s in STATES)
+        )
     if plan.products:
         lines.append(f"Product filter applied ({len(set(plan.products))} requested).")
     lines.append("Segment | " + " | ".join(columns))

@@ -19,6 +19,7 @@ class Plan(BaseModel):
     start: str = "2000-01-01"
     end: str = "2100-01-01"
     states: list[str] = Field(default_factory=list, max_length=6)
+    exclude_states: list[str] = Field(default_factory=list, max_length=6)
     products: list[int] = Field(default_factory=list, max_length=10)
     limit: int = Field(default=10, ge=1, le=50)
     report: bool = False
@@ -29,12 +30,17 @@ class Plan(BaseModel):
             raise ValueError("Use ISO dates")
         if date.fromisoformat(self.start) >= date.fromisoformat(self.end):
             raise ValueError("Invalid interval")
-        if any(not re.fullmatch("[A-Za-z -]{2,35}", s) for s in self.states):
+        if any(not re.fullmatch("[A-Za-z -]{2,35}", s) for s in self.states + self.exclude_states):
             raise ValueError("Invalid region")
+        if {s.lower() for s in self.states} & {s.lower() for s in self.exclude_states}:
+            raise ValueError("Contradictory regions")
         if any(not 0 < i <= 2147483647 for i in self.products):
             raise ValueError("Invalid product")
         if self.group == "customer" and (
-            self.states or self.products or self.metric != "revenue"
+            self.states
+            or self.exclude_states
+            or self.products
+            or self.metric != "revenue"
         ):
             raise ValueError("Restricted ranking")
         return self
@@ -68,12 +74,18 @@ def compile_query(plan, categories, *, demo=False, repair=False):
         "i.status = 'Complete'",
         "o.status = 'Complete'",
     ]
-    if plan.states or plan.group == "state":
+    if plan.states or plan.exclude_states or plan.group == "state":
         filters.append("u.country = 'United States'")
     if plan.states:
         filters.append(
             "LOWER(u.state) IN ("
             + bind("region", [s.lower() for s in plan.states])
+            + ")"
+        )
+    if plan.exclude_states:
+        filters.append(
+            "LOWER(u.state) NOT IN ("
+            + bind("without", [s.lower() for s in plan.exclude_states])
             + ")"
         )
     if plan.products:
